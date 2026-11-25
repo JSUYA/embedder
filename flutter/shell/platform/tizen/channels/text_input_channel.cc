@@ -88,13 +88,9 @@ void TextInputChannel::OnComposeEnd() {
   if (active_model_ == nullptr) {
     return;
   }
-  // Delete preedit-string, it will be committed.
-  int count = active_model_->composing_range().extent() -
-              active_model_->composing_range().base();
-
-  active_model_->CommitComposing();
+  // Clear the preedit text. The IME delivers committed text separately.
+  active_model_->UpdateComposingText(u"");
   active_model_->EndComposing();
-  active_model_->DeleteSurrounding(-count, count);
   SendStateUpdate();
 }
 
