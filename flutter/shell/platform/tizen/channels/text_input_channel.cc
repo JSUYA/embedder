@@ -4,6 +4,7 @@
 
 #include "text_input_channel.h"
 
+#include "flutter/fml/string_conversion.h"
 #include "flutter/shell/platform/common/json_method_codec.h"
 #include "flutter/shell/platform/tizen/flutter_tizen_engine.h"
 #include "flutter/shell/platform/tizen/logger.h"
@@ -80,7 +81,21 @@ void TextInputChannel::OnComposeChange(const std::string& str, int cursor_pos) {
     // Enter pre-edit end stage.
     return;
   }
-  active_model_->UpdateComposingText(str);
+  const auto preedit = fml::Utf8ToUtf16(str);
+  // IMF counts characters. Flutter editing offsets count UTF-16 code units.
+  size_t caret = 0;
+  if (cursor_pos < 0) {
+    caret = preedit.size();
+  } else {
+    for (int i = 0; i < cursor_pos && caret < preedit.size(); ++i) {
+      ++caret;
+      if (caret < preedit.size() && preedit[caret] >= 0xDC00 &&
+          preedit[caret] <= 0xDFFF) {
+        ++caret;
+      }
+    }
+  }
+  active_model_->UpdateComposingText(preedit, TextRange(caret));
   SendStateUpdate();
 }
 

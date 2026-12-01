@@ -364,7 +364,7 @@ void TizenInputMethodContext::RegisterEventCallbacks() {
         auto* self = static_cast<TizenInputMethodContext*>(data);
         if (self->on_preedit_changed_) {
           char* str = nullptr;
-          int cursor_pos = 0;
+          int cursor_pos = -1;
           ecore_imf_context_preedit_string_get(ctx, &str, &cursor_pos);
           if (str) {
             self->on_preedit_changed_(str, cursor_pos);

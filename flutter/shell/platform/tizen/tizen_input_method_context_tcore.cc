@@ -428,7 +428,7 @@ void TizenInputMethodContext::RegisterEventCallbacks() {
           char* str = nullptr;
           tizen_core_imf_preedit_attr_h* attrs = nullptr;
           int attrs_count = 0;
-          int cursor_pos = 0;
+          int cursor_pos = -1;
           auto result = tizen_core_imf_context_get_preedit_string(
               ctx, &str, &attrs, &attrs_count, &cursor_pos);
           if (result == TIZEN_CORE_IMF_ERROR_NONE && str) {
