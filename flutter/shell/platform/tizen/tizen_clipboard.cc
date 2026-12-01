@@ -8,6 +8,7 @@
 
 #include <cerrno>
 #include <cstring>
+#include <string_view>
 
 #include "flutter/shell/platform/tizen/logger.h"
 #include "flutter/shell/platform/tizen/tizen_window.h"
@@ -24,7 +25,32 @@ namespace {
 
 constexpr char kMimeTypeTextPlain[] = "text/plain;charset=utf-8";
 
+// Native clipboard managers may treat text/plain as a C string.
+std::string EncodeClipboardText(std::string_view text) {
+  std::string result;
+  result.reserve(text.size());
+  for (char byte : text) {
+    if (byte == '\0') {
+      result.append("\xEF\xBF\xBD");
+    } else {
+      result.push_back(byte);
+    }
+  }
+  return result;
+}
+
 }  // namespace
+
+void TizenClipboard::ReceiveText(const char* data, size_t size) {
+  if (on_data_callback_) {
+    // Some native producers include a trailing C string terminator.
+    if (size && data[size - 1] == '\0') {
+      --size;
+    }
+    on_data_callback_(EncodeClipboardText(std::string_view(data, size)));
+    on_data_callback_ = nullptr;
+  }
+}
 
 #ifdef USE_TCORE_WL
 
@@ -178,19 +204,14 @@ void TizenClipboard::ReceiveData(void* event) {
     return;
   }
 
-  std::string content(data, strnlen(data, static_cast<size_t>(len)));
-
-  if (on_data_callback_) {
-    on_data_callback_(content);
-    on_data_callback_ = nullptr;
-  }
+  ReceiveText(data, len);
 }
 
 void TizenClipboard::SetData(const std::string& data) {
   if (!display_) {
     return;
   }
-  data_ = data;
+  data_ = EncodeClipboardText(data);
 
   const char* mime_types[3];
   mime_types[0] = kMimeTypeTextPlain;
@@ -395,24 +416,11 @@ void TizenClipboard::ReceiveData(void* event) {
     return;
   }
 
-  size_t data_length = strlen(ready_event->data);
-  size_t buffer_size = ready_event->len;
-  std::string content;
-
-  if (data_length < buffer_size) {
-    content.append(ready_event->data, data_length);
-  } else {
-    content.append(ready_event->data, buffer_size);
-  }
-
-  if (on_data_callback_) {
-    on_data_callback_(content);
-    on_data_callback_ = nullptr;
-  }
+  ReceiveText(ready_event->data, ready_event->len);
 }
 
 void TizenClipboard::SetData(const std::string& data) {
-  data_ = data;
+  data_ = EncodeClipboardText(data);
 
   const char* mime_types[3];
   mime_types[0] = kMimeTypeTextPlain;

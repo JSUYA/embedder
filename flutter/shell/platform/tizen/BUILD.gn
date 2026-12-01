@@ -280,6 +280,10 @@ executable("flutter_tizen_unittests") {
     "tizen_event_loop_unittests.cc",
   ]
 
+  if (api_version == "6.0") {
+    sources += [ "channels/platform_channel_unittests.cc" ]
+  }
+
   ldflags = [ "-Wl,--unresolved-symbols=ignore-in-shared-libs" ]
 
   if (use_tcore) {

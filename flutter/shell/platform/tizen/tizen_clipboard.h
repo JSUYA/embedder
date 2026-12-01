@@ -35,6 +35,7 @@ class TizenClipboard {
  private:
   void SendData(void* event);
   void ReceiveData(void* event);
+  void ReceiveText(const char* data, size_t size);
 
   std::string data_;
   ClipboardCallback on_data_callback_;

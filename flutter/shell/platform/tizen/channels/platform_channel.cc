@@ -154,17 +154,18 @@ void PlatformChannel::HandleMethodCall(
       result_box->Error(kUnknownClipboardError, "Internal error.");
     };
   } else if (method == kSetClipboardDataMethod) {
-    if (!arguments) {
+    if (!arguments || !arguments->IsObject()) {
       result->Error("Invalid arguments");
       return;
     }
     const rapidjson::Value& document = *arguments;
     auto iter = document.FindMember(kTextKey);
-    if (iter == document.MemberEnd()) {
+    if (iter == document.MemberEnd() || !iter->value.IsString()) {
       result->Error(kUnknownClipboardError, "Invalid message format.");
       return;
     }
-    SetClipboardData(iter->value.GetString());
+    SetClipboardData(
+        std::string(iter->value.GetString(), iter->value.GetStringLength()));
     result->Success();
   } else if (method == kClipboardHasStringsMethod) {
     rapidjson::Document document;
