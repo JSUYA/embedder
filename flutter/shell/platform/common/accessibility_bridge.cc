@@ -324,7 +324,7 @@ void AccessibilityBridge::SetRoleFromFlutterUpdate(ui::AXNodeData& node_data,
     return;
   }
   if (flags->is_header) {
-    node_data.role = ax::mojom::Role::kHeader;
+    node_data.role = ax::mojom::Role::kHeading;
     return;
   }
   if (flags->is_image) {
