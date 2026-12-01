@@ -75,6 +75,9 @@ class FlutterTizenView : public TizenViewEventHandlerDelegate {
                    FlutterPointerDeviceKind device_kind,
                    int32_t device_id) override;
 
+  void OnPointerCancel(size_t timestamp,
+                       FlutterPointerDeviceKind device_kind) override;
+
   void OnScroll(double x,
                 double y,
                 double delta_x,
@@ -131,6 +134,10 @@ class FlutterTizenView : public TizenViewEventHandlerDelegate {
     // to send a kAdd event before sending an incoming pointer event, since
     // Flutter expects pointers to be added before events are sent for them.
     bool flutter_state_is_added = false;
+
+    // Last window coordinates of this contact for a Wayland touch cancellation.
+    double x = 0;
+    double y = 0;
 
     // The currently pressed buttons, as represented in FlutterPointerEvent.
     uint64_t buttons = 0;

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 
 #ifdef TV_PROFILE
 #include <app.h>
@@ -371,7 +372,101 @@ void TizenWindowTcoreWl::AddEventListener(tizen_core_wl_event_type_e type,
   tcore_event_listeners_.push_back(listener);
 }
 
+FlutterPointerDeviceKind TizenWindowTcoreWl::PointerKind(
+    tizen_core_wl_event_type_e type,
+    uint32_t timestamp,
+    unsigned int touch_id) {
+  if (touch_id != 0) {
+    return kFlutterPointerDeviceKindTouch;
+  }
+  auto event =
+      std::find(primary_touch_events_.begin(), primary_touch_events_.end(),
+                std::make_pair(type, timestamp));
+  if (event == primary_touch_events_.end()) {
+    return kFlutterPointerDeviceKindMouse;
+  }
+  primary_touch_events_.erase(primary_touch_events_.begin(), std::next(event));
+  return kFlutterPointerDeviceKindTouch;
+}
+
+void TizenWindowTcoreWl::TrackPrimaryTouch() {
+  // Core WL reports both the mouse and touch slot zero as mouse device zero.
+  // Record slot-zero events at their Wayland source before Core dispatches
+  // them.
+  static const wl_touch_listener touch_listener = {
+      .down =
+          [](void* data, wl_touch*, uint32_t, uint32_t time,
+             wl_surface* surface, int32_t id, wl_fixed_t, wl_fixed_t) {
+            if (id != 0)
+              return;
+            auto* self = static_cast<TizenWindowTcoreWl*>(data);
+            wl_surface* target = nullptr;
+            tizen_core_wl_window_private_get_wl_surface(self->tcore_wl_window_,
+                                                        &target);
+            self->primary_touch_here_ = surface == target;
+            if (self->primary_touch_here_) {
+              self->primary_touch_events_.emplace_back(
+                  TIZEN_CORE_WL_EVENT_MOUSE_BUTTON_DOWN, time);
+            }
+          },
+      .up =
+          [](void* data, wl_touch*, uint32_t, uint32_t time, int32_t id) {
+            auto* self = static_cast<TizenWindowTcoreWl*>(data);
+            if (id == 0 && self->primary_touch_here_) {
+              self->primary_touch_events_.emplace_back(
+                  TIZEN_CORE_WL_EVENT_MOUSE_BUTTON_UP, time);
+              self->primary_touch_here_ = false;
+            }
+          },
+      .motion =
+          [](void* data, wl_touch*, uint32_t time, int32_t id, wl_fixed_t,
+             wl_fixed_t) {
+            auto* self = static_cast<TizenWindowTcoreWl*>(data);
+            if (id == 0 && self->primary_touch_here_) {
+              self->primary_touch_events_.emplace_back(
+                  TIZEN_CORE_WL_EVENT_MOUSE_MOVE, time);
+            }
+          },
+      .frame = [](void*, wl_touch*) {},
+      .cancel =
+          [](void* data, wl_touch*) {
+            static_cast<TizenWindowTcoreWl*>(data)->primary_touch_here_ = false;
+          },
+      .shape = [](void*, wl_touch*, int32_t, wl_fixed_t, wl_fixed_t) {},
+      .orientation = [](void*, wl_touch*, int32_t, wl_fixed_t) {},
+  };
+  static const wl_seat_listener seat_listener = {
+      .capabilities =
+          [](void* data, wl_seat* seat, uint32_t capabilities) {
+            auto* self = static_cast<TizenWindowTcoreWl*>(data);
+            if ((capabilities & WL_SEAT_CAPABILITY_TOUCH) &&
+                !self->primary_touch_) {
+              self->primary_touch_ = wl_seat_get_touch(seat);
+              if (self->primary_touch_) {
+                wl_touch_add_listener(self->primary_touch_, &touch_listener,
+                                      self);
+              }
+            } else if (!(capabilities & WL_SEAT_CAPABILITY_TOUCH) &&
+                       self->primary_touch_) {
+              wl_touch_release(self->primary_touch_);
+              self->primary_touch_ = nullptr;
+              self->primary_touch_here_ = false;
+            }
+          },
+      .name = [](void*, wl_seat*, const char*) {},
+  };
+  void* seat = nullptr;
+  if (tizen_core_wl_display_private_bind_interface(
+          tcore_wl_display_, "wl_seat", WL_SEAT_RELEASE_SINCE_VERSION,
+          &wl_seat_interface, &seat) == TIZEN_CORE_WL_ERROR_NONE &&
+      seat) {
+    touch_seat_ = static_cast<wl_seat*>(seat);
+    wl_seat_add_listener(touch_seat_, &seat_listener, this);
+  }
+}
+
 void TizenWindowTcoreWl::RegisterEventHandlers() {
+  TrackPrimaryTouch();
   for (auto type :
        {TIZEN_CORE_WL_EVENT_DEVICE_DEL, TIZEN_CORE_WL_EVENT_SEAT_KEYMAP_CHANGED,
         TIZEN_CORE_WL_EVENT_SEAT_KEYREPEAT_CHANGED}) {
@@ -480,9 +575,7 @@ void TizenWindowTcoreWl::RegisterEventHandlers() {
             tizen_core_wl_event_mouse_button_get_touch_id(ev, &touch_id);
             self->view_delegate_->OnPointerDown(
                 x, y, ToFlutterPointerButton(buttons), timestamp,
-                touch_id == 0 ? kFlutterPointerDeviceKindMouse
-                              : kFlutterPointerDeviceKindTouch,
-                touch_id);
+                self->PointerKind(type, timestamp, touch_id), touch_id);
           }
         }
       });
@@ -506,10 +599,23 @@ void TizenWindowTcoreWl::RegisterEventHandlers() {
             tizen_core_wl_event_mouse_button_get_touch_id(ev, &touch_id);
             self->view_delegate_->OnPointerUp(
                 x, y, ToFlutterPointerButton(buttons), timestamp,
-                touch_id == 0 ? kFlutterPointerDeviceKindMouse
-                              : kFlutterPointerDeviceKindTouch,
-                touch_id);
+                self->PointerKind(type, timestamp, touch_id), touch_id);
           }
+        }
+      });
+
+  AddEventListener(
+      TIZEN_CORE_WL_EVENT_MOUSE_BUTTON_CANCEL,
+      [](void* event, tizen_core_wl_event_type_e type, void* data) {
+        auto* self = static_cast<TizenWindowTcoreWl*>(data);
+        auto ev = static_cast<tizen_core_wl_event_input_base_h>(event);
+        tizen_core_wl_window_h window = nullptr;
+        tizen_core_wl_event_input_base_get_window(ev, &window);
+        if (self->view_delegate_ && window == self->tcore_wl_window_) {
+          uint32_t timestamp = 0;
+          tizen_core_wl_event_input_base_get_timestamp(ev, &timestamp);
+          self->view_delegate_->OnPointerCancel(timestamp,
+                                                kFlutterPointerDeviceKindTouch);
         }
       });
 
@@ -529,9 +635,7 @@ void TizenWindowTcoreWl::RegisterEventHandlers() {
             unsigned int touch_id = 0;
             tizen_core_wl_event_mouse_move_get_touch_id(ev, &touch_id);
             self->view_delegate_->OnPointerMove(
-                x, y, timestamp,
-                touch_id == 0 ? kFlutterPointerDeviceKindMouse
-                              : kFlutterPointerDeviceKindTouch,
+                x, y, timestamp, self->PointerKind(type, timestamp, touch_id),
                 touch_id);
           }
         }
@@ -667,6 +771,12 @@ void TizenWindowTcoreWl::RegisterEventHandlers() {
 }
 
 void TizenWindowTcoreWl::UnregisterEventHandlers() {
+  if (primary_touch_) {
+    wl_touch_release(primary_touch_);
+  }
+  if (touch_seat_) {
+    wl_seat_release(touch_seat_);
+  }
   ResetKeyRepeat();
   for (tizen_core_wl_event_listener_h listener : tcore_event_listeners_) {
     tizen_core_wl_event_remove_listener(tcore_wl_event_, listener);

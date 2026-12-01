@@ -11,6 +11,7 @@
 #include <tizen_core_wl_internal.h>
 
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <string>
 #include <vector>
@@ -85,6 +86,11 @@ class TizenWindowTcoreWl : public TizenWindow {
 
   void RegisterEventHandlers();
 
+  void TrackPrimaryTouch();
+  FlutterPointerDeviceKind PointerKind(tizen_core_wl_event_type_e type,
+                                       uint32_t timestamp,
+                                       unsigned int touch_id);
+
   void AddEventListener(tizen_core_wl_event_type_e type,
                         tizen_core_wl_event_cb callback);
 
@@ -119,6 +125,11 @@ class TizenWindowTcoreWl : public TizenWindow {
   wl_display* wl2_display_ = nullptr;
   wl_surface* wl2_surface_ = nullptr;
   std::vector<tizen_core_wl_event_listener_h> tcore_event_listeners_;
+  wl_seat* touch_seat_ = nullptr;
+  wl_touch* primary_touch_ = nullptr;
+  bool primary_touch_here_ = false;
+  std::deque<std::pair<tizen_core_wl_event_type_e, uint32_t>>
+      primary_touch_events_;
   uint32_t resource_id_ = 0;
   tizen_core_h key_repeat_core_ = nullptr;
   tizen_core_source_h key_repeat_timer_ = nullptr;

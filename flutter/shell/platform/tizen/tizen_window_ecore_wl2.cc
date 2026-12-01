@@ -457,6 +457,20 @@ void TizenWindowEcoreWl2::RegisterEventHandlers() {
       this));
 
   ecore_event_handlers_.push_back(ecore_event_handler_add(
+      ECORE_EVENT_MOUSE_BUTTON_CANCEL,
+      [](void* data, int type, void* event) -> Eina_Bool {
+        auto* self = static_cast<TizenWindowEcoreWl2*>(data);
+        auto* cancel = static_cast<Ecore_Event_Mouse_Button*>(event);
+        if (self->view_delegate_ && cancel->window == self->GetWindowId()) {
+          self->view_delegate_->OnPointerCancel(
+              cancel->timestamp, ToFlutterDeviceKind(cancel->dev));
+          return ECORE_CALLBACK_DONE;
+        }
+        return ECORE_CALLBACK_PASS_ON;
+      },
+      this));
+
+  ecore_event_handlers_.push_back(ecore_event_handler_add(
       ECORE_EVENT_MOUSE_MOVE,
       [](void* data, int type, void* event) -> Eina_Bool {
         auto* self = static_cast<TizenWindowEcoreWl2*>(data);

@@ -41,6 +41,9 @@ class TizenViewEventHandlerDelegate {
                            FlutterPointerDeviceKind device_kind,
                            int32_t device_id) = 0;
 
+  virtual void OnPointerCancel(size_t timestamp,
+                               FlutterPointerDeviceKind device_kind) = 0;
+
   virtual void OnScroll(double x,
                         double y,
                         double delta_x,

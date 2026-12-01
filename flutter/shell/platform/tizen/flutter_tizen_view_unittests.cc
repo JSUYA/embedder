@@ -109,6 +109,58 @@ TEST(FlutterTizenViewTest, SendsAndRequestsViewFocus) {
   }
 }
 
+TEST(FlutterTizenViewTest, CancelsActiveTouchContactsAtTheirLastPositions) {
+  FlutterDesktopEngineProperties properties = {};
+  properties.assets_path = "/foo/flutter_assets";
+  properties.icu_data_path = "/foo/icudtl.dat";
+  properties.aot_library_path = "/foo/libapp.so";
+  FlutterProjectBundle project(properties);
+  auto engine = std::make_unique<FlutterTizenEngine>(project);
+  std::vector<FlutterPointerEvent> events;
+  EngineModifier modifier(engine.get());
+  modifier.SetEngine(reinterpret_cast<FLUTTER_API_SYMBOL(FlutterEngine)>(1));
+  modifier.embedder_api().SendPointerEvent = MOCK_ENGINE_PROC(
+      SendPointerEvent,
+      ([&events](auto engine, const FlutterPointerEvent* data, size_t count) {
+        events.insert(events.end(), data, data + count);
+        return kSuccess;
+      }));
+  modifier.embedder_api().Shutdown = [](auto engine) { return kSuccess; };
+  FlutterTizenView view(kImplicitViewId, std::make_unique<TestTizenView>(),
+                        std::move(engine), kEVulkan);
+  const auto touch = kFlutterPointerDeviceKindTouch;
+  const auto mouse = kFlutterPointerDeviceKindMouse;
+  const auto button = kFlutterPointerButtonMousePrimary;
+  view.OnPointerDown(10, 12, button, 1, touch, 0);
+  view.OnPointerDown(20, 25, button, 2, touch, 1);
+  view.OnPointerDown(30, 35, button, 3, touch, 2);
+  view.OnPointerUp(30, 35, button, 4, touch, 2);
+  view.OnPointerDown(40, 45, button, 5, mouse, 0);
+  view.OnPointerMove(15, 18, 6, touch, 0);
+  const int primary_id = events.back().device;
+  events.clear();
+
+  view.OnPointerCancel(7, touch);
+  view.OnPointerCancel(8, touch);
+  ASSERT_EQ(events.size(), 2u);
+  EXPECT_NE(events[0].device, events[1].device);
+  for (const auto& event : events) {
+    EXPECT_EQ(event.phase, kCancel);
+    EXPECT_EQ(event.device_kind, touch);
+    EXPECT_EQ(event.view_id, kImplicitViewId);
+    EXPECT_EQ(event.timestamp, 7000u);
+    EXPECT_EQ(event.buttons, 0);
+    EXPECT_EQ(event.x, event.device == primary_id ? 15 : 20);
+    EXPECT_EQ(event.y, event.device == primary_id ? 18 : 25);
+  }
+  view.OnPointerMove(41, 46, 9, mouse, 0);
+  EXPECT_EQ(events.back().phase, kMove);
+  EXPECT_EQ(events.back().buttons, button);
+  view.OnPointerDown(12, 14, button, 10, touch, 0);
+  EXPECT_EQ(events.back().phase, kDown);
+  EXPECT_EQ(events.back().device, primary_id);
+}
+
 }  // namespace
 }  // namespace testing
 }  // namespace flutter

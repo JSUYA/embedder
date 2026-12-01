@@ -263,6 +263,20 @@ void FlutterTizenView::OnPointerUp(double x,
   }
 }
 
+void FlutterTizenView::OnPointerCancel(size_t timestamp,
+                                       FlutterPointerDeviceKind device_kind) {
+  // wl_touch.cancel ends every active contact in the window's touch sequence.
+  for (const auto& entry : pointer_states_) {
+    auto* state = entry.second.get();
+    if (state->device_kind == device_kind && state->flutter_state_is_down) {
+      state->buttons = 0;
+      state->flutter_state_is_down = false;
+      SendFlutterPointerEvent(kCancel, state->x, state->y, 0, 0, timestamp,
+                              state);
+    }
+  }
+}
+
 void FlutterTizenView::OnScroll(double x,
                                 double y,
                                 double delta_x,
@@ -430,6 +444,8 @@ void FlutterTizenView::SendFlutterPointerEvent(FlutterPointerPhase phase,
                                                size_t timestamp,
                                                PointerState* state) {
   TizenGeometry geometry = tizen_view_->GetGeometry();
+  state->x = x;
+  state->y = y;
   double new_x = x, new_y = y;
 
   if (rotation_degree_ == 90) {
