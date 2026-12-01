@@ -4,6 +4,8 @@
 
 #include "text_input_channel.h"
 
+#include <optional>
+
 #include "flutter/shell/platform/common/json_method_codec.h"
 #include "flutter/shell/platform/tizen/flutter_tizen_engine.h"
 #include "flutter/shell/platform/tizen/logger.h"
@@ -44,6 +46,30 @@ constexpr char kInternalConsistencyError[] = "Internal Consistency Error";
 
 bool IsAsciiPrintableKey(char ch) {
   return ch >= 32 && ch <= 126;
+}
+
+std::optional<TextRange> ReadEditingRange(const rapidjson::Value& state,
+                                          const char* base_key,
+                                          const char* extent_key,
+                                          bool optional) {
+  auto base = state.FindMember(base_key);
+  auto extent = state.FindMember(extent_key);
+  if (optional && base == state.MemberEnd() && extent == state.MemberEnd()) {
+    return TextRange(0);
+  }
+  if (base == state.MemberEnd() || !base->value.IsInt() ||
+      extent == state.MemberEnd() || !extent->value.IsInt()) {
+    return std::nullopt;
+  }
+  int start = base->value.GetInt();
+  int end = extent->value.GetInt();
+  if (start == -1 && end == -1) {
+    return TextRange(0);
+  }
+  if (start < 0 || end < 0) {
+    return std::nullopt;
+  }
+  return TextRange(start, end);
 }
 
 }  // namespace
@@ -229,7 +255,7 @@ void TextInputChannel::HandleMethodCall(
     active_model_ = std::make_unique<TextInputModel>();
     input_method_context_->SetEditingActive(true);
   } else if (method.compare(kSetEditingStateMethod) == 0) {
-    if (!method_call.arguments() || method_call.arguments()->IsNull()) {
+    if (!method_call.arguments() || !method_call.arguments()->IsObject()) {
       result->Error(kBadArgumentError, "Method invoked without args.");
       return;
     }
@@ -244,54 +270,34 @@ void TextInputChannel::HandleMethodCall(
     }
 
     auto text = args.FindMember(kTextKey);
-    if (text == args.MemberEnd() || text->value.IsNull()) {
+    if (text == args.MemberEnd() || !text->value.IsString()) {
       result->Error(kBadArgumentError,
                     "Set editing state has been invoked, but without text.");
       return;
     }
 
-    auto selection_base = args.FindMember(kSelectionBaseKey);
-    auto selection_extent = args.FindMember(kSelectionExtentKey);
-    if (selection_base == args.MemberEnd() || selection_base->value.IsNull() ||
-        selection_extent == args.MemberEnd() ||
-        selection_extent->value.IsNull()) {
-      result->Error(kInternalConsistencyError,
-                    "Selection base/extent values invalid.");
+    auto selection =
+        ReadEditingRange(args, kSelectionBaseKey, kSelectionExtentKey, false);
+    auto composing =
+        ReadEditingRange(args, kComposingBaseKey, kComposingExtentKey, true);
+    if (!selection || !composing || composing->reversed()) {
+      result->Error(kBadArgumentError, "Invalid selection or composing range.");
       return;
     }
 
-    int selection_base_value = selection_base->value.GetInt();
-    int selection_extent_value = selection_extent->value.GetInt();
-    if (active_model_->GetText() != text->value.GetString() ||
-        !(active_model_->selection() ==
-          TextRange(selection_base_value, selection_extent_value))) {
-      input_method_context_->ResetInputMethodContext();
+    std::string new_text(text->value.GetString(),
+                         text->value.GetStringLength());
+    bool reset_ime = active_model_->GetText() != new_text ||
+                     !(active_model_->selection() == *selection);
+    if (!active_model_->SetText(new_text, *selection, *composing)) {
+      result->Error(kBadArgumentError, "Editing range exceeds text length.");
+      return;
     }
-
-    active_model_->SetText(text->value.GetString());
-    active_model_->SetSelection(
-        TextRange(selection_base_value, selection_extent_value));
-
-    auto composing_base = args.FindMember(kComposingBaseKey);
-    auto composing_extent = args.FindMember(kComposingExtentKey);
-    int composing_base_value = composing_base != args.MemberEnd()
-                                   ? composing_base->value.GetInt()
-                                   : -1;
-    int composing_extent_value = composing_extent != args.MemberEnd()
-                                     ? composing_extent->value.GetInt()
-                                     : -1;
-
-    if (composing_base_value == -1 && composing_extent_value == -1) {
-      active_model_->EndComposing();
-    } else {
-      size_t composing_start = static_cast<size_t>(
-          std::min(composing_base_value, composing_extent_value));
-      size_t cursor_offset = selection_base_value - composing_start;
-
-      active_model_->SetComposingRange(
-          TextRange(static_cast<size_t>(composing_base_value),
-                    static_cast<size_t>(composing_extent_value)),
-          cursor_offset);
+    if (reset_ime) {
+      // Discard synchronous IMF callbacks for the state being replaced.
+      auto model = std::move(active_model_);
+      input_method_context_->ResetInputMethodContext();
+      active_model_ = std::move(model);
     }
     SendStateUpdate();
   } else {

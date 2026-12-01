@@ -24,12 +24,12 @@ using Utf16StringConverter =
 
 std::string Utf16ToUtf8(const std::u16string_view string) {
   Utf16StringConverter converter;
-  return converter.to_bytes(string.data());
+  return converter.to_bytes(string.data(), string.data() + string.size());
 }
 
 std::u16string Utf8ToUtf16(const std::string_view string) {
   Utf16StringConverter converter;
-  return converter.from_bytes(string.data());
+  return converter.from_bytes(string.data(), string.data() + string.size());
 }
 
 }  // namespace fml
